@@ -74,9 +74,10 @@ make uninstall
 Release builds are signed with a Developer ID certificate and notarized:
 
 ```sh
-xcrun notarytool store-credentials newterm-notary   # once
 make dist TEAM_ID=XXXXXXXXXX
 ```
+
+Notarization uses the developer account signed in to Xcode (Settings > Accounts).
 
 To add a terminal or editor to the built-in catalog, edit `AppCatalog` in [`App/Launcher.swift`](App/Launcher.swift).
 

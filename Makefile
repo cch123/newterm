@@ -8,12 +8,14 @@ LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/Launc
 # Release signing (only needed for `make dist`):
 #   TEAM_ID         Apple Developer team identifier
 #   SIGN_IDENTITY   code signing identity name
-#   NOTARY_PROFILE  keychain profile created with `xcrun notarytool store-credentials`
-SIGN_IDENTITY  ?= Developer ID Application
-NOTARY_PROFILE ?= newterm-notary
-DIST_ZIP       := build/NewTerm-$(VERSION).zip
+# Notarization uses the developer account signed in to Xcode
+# (Xcode > Settings > Accounts); no app-specific password is needed.
+SIGN_IDENTITY ?= Developer ID Application
+ARCHIVE       := build/NewTerm.xcarchive
+NOTARIZED     := build/notarized/$(APP)
+DIST_ZIP      := build/NewTerm-$(VERSION).zip
 
-.PHONY: gen build install uninstall clean signed notarize dist
+.PHONY: gen build install uninstall clean archive notarize dist
 
 App/AppIcon.icns: scripts/make-icon.swift
 	swift scripts/make-icon.swift $@
@@ -47,30 +49,33 @@ uninstall:
 	rm -rf "$(DEST)"
 	rm -rf "$(HOME)/Library/Application Support/NewTerm"
 
-# Release build signed with a Developer ID identity and a secure timestamp.
+# Release archive signed with a Developer ID identity and a secure timestamp.
 # get-task-allow is not injected, as required for notarization.
-signed: gen
-	@test -n "$(TEAM_ID)" || { echo "TEAM_ID is required, e.g. make signed TEAM_ID=XXXXXXXXXX"; exit 1; }
-	xcodebuild -project NewTerm.xcodeproj -target NewTerm -configuration Release \
-		SYMROOT="$(CURDIR)/build" \
+archive: gen
+	@test -n "$(TEAM_ID)" || { echo "TEAM_ID is required, e.g. make dist TEAM_ID=XXXXXXXXXX"; exit 1; }
+	rm -rf "$(ARCHIVE)"
+	xcodebuild archive -project NewTerm.xcodeproj -scheme NewTerm -configuration Release \
+		-archivePath "$(ARCHIVE)" \
 		CODE_SIGN_IDENTITY="$(SIGN_IDENTITY)" DEVELOPMENT_TEAM="$(TEAM_ID)" \
-		CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS="--timestamp" \
-		clean build
-	codesign --verify --deep --strict --verbose=2 "$(BUILT)"
+		CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS="--timestamp"
+	codesign --verify --deep --strict "$(ARCHIVE)/Products/Applications/$(APP)"
 
-# Submits the signed app to Apple's notary service, staples the ticket,
-# and produces the distributable zip.
+# Uploads the archive to Apple's notary service, waits for the result,
+# exports the stapled app, and produces the distributable zip.
 notarize:
-	rm -f build/notarize.zip "$(DIST_ZIP)"
-	ditto -c -k --keepParent "$(BUILT)" build/notarize.zip
-	xcrun notarytool submit build/notarize.zip --keychain-profile "$(NOTARY_PROFILE)" --wait
-	xcrun stapler staple "$(BUILT)"
-	ditto -c -k --keepParent "$(BUILT)" "$(DIST_ZIP)"
-	rm -f build/notarize.zip
-	spctl --assess --type execute --verbose=2 "$(BUILT)"
+	rm -rf build/export build/notarized "$(DIST_ZIP)"
+	xcodebuild -exportArchive -archivePath "$(ARCHIVE)" \
+		-exportOptionsPlist scripts/ExportOptions.plist -exportPath build/export \
+		-allowProvisioningUpdates
+	@echo "Waiting for notarization..."
+	@until xcodebuild -exportNotarizedApp -archivePath "$(ARCHIVE)" \
+		-exportPath build/notarized >/dev/null 2>&1; do sleep 20; done
+	xcrun stapler validate "$(NOTARIZED)"
+	spctl --assess --type execute --verbose=2 "$(NOTARIZED)"
+	ditto -c -k --keepParent "$(NOTARIZED)" "$(DIST_ZIP)"
 	@echo "Created $(DIST_ZIP)"
 
-dist: signed notarize
+dist: archive notarize
 
 clean:
 	rm -rf build NewTerm.xcodeproj

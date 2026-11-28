@@ -75,3 +75,11 @@ targets:
         # Avoids an App Group, which would require a team-prefixed identifier.
         com.apple.security.temporary-exception.files.home-relative-path.read-only:
           - /Library/Application Support/NewTerm/
+
+schemes:
+  NewTerm:
+    build:
+      targets:
+        NewTerm: all
+    archive:
+      config: Release

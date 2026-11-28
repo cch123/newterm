@@ -74,9 +74,10 @@ make uninstall
 发布版本使用 Developer ID 证书签名并经过公证（notarization）：
 
 ```sh
-xcrun notarytool store-credentials newterm-notary   # 仅需一次
 make dist TEAM_ID=XXXXXXXXXX
 ```
+
+公证使用 Xcode 中已登录的开发者账号（Settings > Accounts）。
 
 要把某个终端或编辑器加入内置目录，修改 [`App/Launcher.swift`](App/Launcher.swift) 中的 `AppCatalog`。
 
