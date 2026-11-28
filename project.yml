@@ -8,7 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
     # Ad-hoc signing ("Sign to Run Locally"). To use a real identity, set
     # CODE_SIGN_IDENTITY / DEVELOPMENT_TEAM on the xcodebuild command line.
