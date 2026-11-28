@@ -1,0 +1,77 @@
+name: NewTerm
+options:
+  bundleIdPrefix: io.github.cch123
+  deploymentTarget:
+    macOS: "13.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Ad-hoc signing ("Sign to Run Locally"). To use a real identity, set
+    # CODE_SIGN_IDENTITY / DEVELOPMENT_TEAM on the xcodebuild command line.
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    ENABLE_HARDENED_RUNTIME: YES
+
+targets:
+  NewTerm:
+    type: application
+    platform: macOS
+    sources:
+      - App
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.cch123.NewTerm
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: NewTerm
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleIconFile: AppIcon
+        # Agent app: no Dock icon when the Finder extension asks it to launch
+        # a terminal. The settings window promotes it to a regular app.
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHumanReadableCopyright: Copyright © 2026 cch123. MIT License.
+        CFBundleURLTypes:
+          - CFBundleURLName: io.github.cch123.NewTerm.open
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes:
+              - newterm
+    dependencies:
+      - target: NewTermFinder
+
+  NewTermFinder:
+    type: app-extension
+    platform: macOS
+    sources:
+      - Extension
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.cch123.NewTerm.FinderSync
+    info:
+      path: Extension/Info.plist
+      properties:
+        CFBundleDisplayName: NewTerm
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionAttributes: {}
+          NSExtensionPointIdentifier: com.apple.FinderSync
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FinderSync
+    entitlements:
+      path: Extension/NewTermFinder.entitlements
+      properties:
+        # Finder Sync extensions must be sandboxed.
+        com.apple.security.app-sandbox: true
+        # Read-only access to the config file written by the host app.
+        # Avoids an App Group, which would require a team-prefixed identifier.
+        com.apple.security.temporary-exception.files.home-relative-path.read-only:
+          - /Library/Application Support/NewTerm/
