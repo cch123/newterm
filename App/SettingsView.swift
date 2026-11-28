@@ -51,9 +51,7 @@ struct SettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            LinearGradient(colors: [Theme.backgroundTop, Theme.backgroundBottom],
-                           startPoint: .top, endPoint: .bottom))
+        .background(Backdrop())
         // The header shares the row of the window's traffic lights.
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
@@ -248,24 +246,42 @@ struct SettingsView: View {
 
 // MARK: - Live preview
 
-/// Left column: a drawn Finder window whose context menu mirrors the menu the
-/// extension builds from the current config, plus the equivalent command.
+/// Left column: a self-playing scene that shows what the current settings do.
+///
+///     phase 0  pointer rests on a folder
+///     phase 1  context menu opens (built from the current config)
+///     phase 2  pointer moves onto the first item, which highlights
+///     phase 3  the default terminal opens at that folder
+///
+/// Any change to the previewed menu restarts the loop at phase 2, so the
+/// effect of a setting is visible immediately.
 private struct PreviewColumn: View {
     let config: Config
+    @State private var phase = 2
+    @State private var hasPlayed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("LIVE PREVIEW", "实时预览"))
-                .font(Theme.mono(10.5, weight: .semibold))
-                .tracking(1.4)
-                .foregroundStyle(Theme.dim)
+            HStack(spacing: 7) {
+                Text(L("LIVE PREVIEW", "实时预览"))
+                    .font(Theme.mono(10.5, weight: .semibold))
+                    .tracking(1.4)
+                    .foregroundStyle(Theme.dim)
+                Spacer()
+                // Step indicator for the loop.
+                HStack(spacing: 4) {
+                    ForEach(0..<4, id: \.self) { step in
+                        Capsule()
+                            .fill(step == phase ? Theme.accent : Color.white.opacity(0.14))
+                            .frame(width: step == phase ? 14 : 5, height: 3)
+                    }
+                }
+            }
 
-            FinderMock(items: MenuPreview.items(for: config), grouped: config.groupInSubmenu)
-                .animation(.spring(response: 0.35, dampingFraction: 0.85), value: previewKey)
+            PreviewScene(config: config, phase: phase)
 
             Spacer(minLength: 0)
-
-            commandLine
 
             Text(L("Toolbar button: Finder ❯ View ❯ Customize Toolbar…",
                    "工具栏按钮：Finder ❯ 显示 ❯ 自定义工具栏…"))
@@ -275,29 +291,45 @@ private struct PreviewColumn: View {
         }
         .padding(18)
         .frame(maxHeight: .infinity, alignment: .topLeading)
+        .task(id: previewKey) { await play() }
     }
 
-    /// What choosing the first menu item amounts to.
-    private var commandLine: some View {
-        HStack(spacing: 6) {
-            Text("❯").foregroundStyle(Theme.accent)
-            Text("open -a").foregroundStyle(Theme.dim)
-            Text(config.defaultApp(.terminal)?.name ?? "—")
-                .foregroundStyle(.white)
-                .lineLimit(1)
-            Text("newterm/").foregroundStyle(Theme.dim)
-            Spacer(minLength: 0)
+    private func play() async {
+        guard !reduceMotion else {
+            phase = 2
+            return
         }
-        .font(Theme.mono(11.5))
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color.black.opacity(0.32)))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.stroke))
+        var resumeAtMenu = hasPlayed
+        hasPlayed = true
+        while !Task.isCancelled {
+            if resumeAtMenu {
+                // A setting changed: hold on the menu so the change can be read.
+                resumeAtMenu = false
+                guard await show(2, for: 2.6) else { return }
+            } else {
+                guard await show(0, for: 0.9), await show(1, for: 0.8),
+                      await show(2, for: 1.1) else { return }
+            }
+            guard await show(3, for: 3.4) else { return }
+        }
     }
 
-    /// Changes whenever the previewed menu changes, to drive the animation.
+    /// Returns false when the loop was cancelled (the view went away or the config changed).
+    private func show(_ next: Int, for seconds: Double) async -> Bool {
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { phase = next }
+        do {
+            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Changes whenever the previewed menu changes; restarts the loop.
     private var previewKey: [String] {
-        MenuPreview.items(for: config).map(\.title) + [config.groupInSubmenu ? "grouped" : "flat"]
+        MenuPreview.items(for: config).map(\.title)
+            + [config.groupInSubmenu ? "grouped" : "flat",
+               config.defaultApp(.terminal)?.bundleID ?? "-"]
     }
 }
 
@@ -335,10 +367,58 @@ private enum MenuPreview {
     }
 }
 
-private struct FinderMock: View {
-    let items: [MenuPreview.Item]
-    let grouped: Bool
+/// Finder window, context menu, pointer and terminal window, layered and driven by `phase`.
+private struct PreviewScene: View {
+    let config: Config
+    let phase: Int
 
+    private var menuVisible: Bool { phase == 1 || phase == 2 }
+    private var terminalVisible: Bool { phase == 3 }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            FinderMock()
+                .opacity(terminalVisible ? 0.55 : 1)
+
+            menus
+                .scaleEffect(menuVisible ? 1 : 0.92, anchor: .topLeading)
+                .opacity(menuVisible ? 1 : 0)
+                .offset(x: 58, y: 84)
+
+            TerminalMock(app: config.defaultApp(.terminal))
+                .scaleEffect(terminalVisible ? 1 : 0.86, anchor: .bottom)
+                .opacity(terminalVisible ? 1 : 0)
+                .offset(x: 22, y: terminalVisible ? 196 : 222)
+
+            Image(systemName: "cursorarrow")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.7), radius: 2, y: 1)
+                .offset(x: phase >= 2 ? 128 : 60, y: phase >= 2 ? 96 : 68)
+                .opacity(terminalVisible ? 0 : 1)
+        }
+        .frame(height: 384, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private var menus: some View {
+        let items = MenuPreview.items(for: config)
+        if config.groupInSubmenu {
+            // Collapsed form: a single "NewTerm" item whose submenu holds everything.
+            VStack(alignment: .leading, spacing: 5) {
+                MockMenu(items: [MenuPreview.Item(
+                    title: "NewTerm", symbol: "terminal", hasSubmenu: true)],
+                         highlightFirst: phase >= 2)
+                MockMenu(items: items, highlightFirst: false)
+                    .padding(.leading, 26)
+            }
+        } else {
+            MockMenu(items: items, highlightFirst: phase >= 2)
+        }
+    }
+}
+
+private struct FinderMock: View {
     private let files: [(name: String, folder: Bool)] = [
         ("api-server", true), ("newterm", true), ("notes", true),
         ("README.md", false), ("todo.txt", false),
@@ -390,27 +470,57 @@ private struct FinderMock: View {
 
             Spacer(minLength: 0)
         }
-        .frame(height: 300)
+        .frame(height: 262)
         .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.045)))
         .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.stroke))
-        .overlay(alignment: .topLeading) {
-            menus.offset(x: 58, y: 84)
-        }
     }
+}
 
-    @ViewBuilder
-    private var menus: some View {
-        if grouped {
-            // Collapsed form: a single "NewTerm" item whose submenu holds everything.
-            VStack(alignment: .leading, spacing: 5) {
-                MockMenu(items: [MenuPreview.Item(
-                    title: "NewTerm", symbol: "terminal", hasSubmenu: true)])
-                MockMenu(items: items, highlightFirst: false)
-                    .padding(.leading, 26)
+/// The default terminal, opened at the folder the menu was invoked on.
+private struct TerminalMock: View {
+    let app: AppEntry?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 8, height: 8)
+                Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 8, height: 8)
+                Circle().fill(Color(red: 0.16, green: 0.79, blue: 0.25)).frame(width: 8, height: 8)
+                Spacer()
+                if let app {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
+                        .resizable()
+                        .frame(width: 13, height: 13)
+                }
+                Text(app?.name ?? "Terminal")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                Spacer()
+                Color.clear.frame(width: 36, height: 1)
             }
-        } else {
-            MockMenu(items: items)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Color.white.opacity(0.06))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("~/Projects/newterm")
+                    .foregroundStyle(Color(red: 0.45, green: 0.74, blue: 1.0))
+                HStack(spacing: 6) {
+                    Text("❯").foregroundStyle(Theme.accent)
+                    BlinkingCursor(width: 6.5, height: 13)
+                }
+            }
+            .font(Theme.mono(11.5))
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .frame(width: 252, height: 150)
+        .background(Color(red: 0.055, green: 0.06, blue: 0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent.opacity(0.45)))
+        .shadow(color: Theme.accent.opacity(0.22), radius: 22)
+        .shadow(color: .black.opacity(0.55), radius: 14, y: 8)
     }
 }
 
@@ -609,6 +719,9 @@ private struct AppRow: View {
         .frame(height: 52)
         .background(RoundedRectangle(cornerRadius: 11)
             .fill(hovering ? Theme.surfaceHover : Theme.surface))
+        .background(RoundedRectangle(cornerRadius: 11).fill(LinearGradient(
+            colors: [Theme.accent.opacity(isDefault ? 0.16 : 0), .clear],
+            startPoint: .leading, endPoint: .trailing)))
         .overlay(RoundedRectangle(cornerRadius: 11)
             .strokeBorder(isDefault ? Theme.accent.opacity(0.55) : Theme.stroke))
         .onHover { hovering = $0 }
@@ -692,6 +805,8 @@ private struct OptionCard: View {
 private struct StatusPill: View {
     let color: Color
     let text: String
+    @State private var pulsing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 7) {
@@ -699,6 +814,12 @@ private struct StatusPill: View {
                 .fill(color)
                 .frame(width: 7, height: 7)
                 .shadow(color: color.opacity(0.9), radius: 4)
+                // Expanding ring: the indicator reads as live.
+                .overlay(
+                    Circle()
+                        .stroke(color, lineWidth: 1)
+                        .scaleEffect(pulsing ? 2.6 : 1)
+                        .opacity(pulsing ? 0 : 0.8))
             Text(text)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.88))
@@ -707,22 +828,60 @@ private struct StatusPill: View {
         .padding(.vertical, 5.5)
         .background(Capsule().fill(color.opacity(0.13)))
         .overlay(Capsule().strokeBorder(color.opacity(0.32)))
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.8).repeatForever(autoreverses: false)) {
+                pulsing = true
+            }
+        }
     }
 }
 
 private struct BlinkingCursor: View {
+    var width: CGFloat = 8
+    var height: CGFloat = 16
     @State private var visible = true
 
     var body: some View {
         RoundedRectangle(cornerRadius: 1.5)
             .fill(Theme.accent)
-            .frame(width: 8, height: 16)
+            .frame(width: width, height: height)
             .opacity(visible ? 1 : 0.1)
             .onAppear {
                 withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
                     visible = false
                 }
             }
+    }
+}
+
+/// Window background: slate gradient, a green glow behind the wordmark, and a dot grid.
+private struct Backdrop: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Theme.backgroundTop, Theme.backgroundBottom],
+                           startPoint: .top, endPoint: .bottom)
+            RadialGradient(
+                colors: [Theme.accent.opacity(0.13), .clear],
+                center: UnitPoint(x: 0.14, y: 0), startRadius: 0, endRadius: 430)
+            RadialGradient(
+                colors: [Theme.menuSelection.opacity(0.10), .clear],
+                center: UnitPoint(x: 1, y: 1), startRadius: 0, endRadius: 460)
+            Canvas { context, size in
+                let spacing: CGFloat = 22
+                var y: CGFloat = spacing / 2
+                while y < size.height {
+                    var x: CGFloat = spacing / 2
+                    while x < size.width {
+                        context.fill(
+                            Path(ellipseIn: CGRect(x: x, y: y, width: 1.2, height: 1.2)),
+                            with: .color(.white.opacity(0.055)))
+                        x += spacing
+                    }
+                    y += spacing
+                }
+            }
+        }
     }
 }
 
