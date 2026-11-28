@@ -21,6 +21,8 @@ App/AppIcon.icns: scripts/make-icon.swift
 	swift scripts/make-icon.swift $@
 
 gen: App/AppIcon.icns
+	# Keep Spotlight from listing build copies of the app next to the installed one.
+	@mkdir -p build && touch build/.metadata_never_index
 	xcodegen generate
 
 # Local build with ad-hoc signing.

@@ -118,12 +118,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if window == nil {
             let window = NSWindow(
                 contentRect: .zero,
-                styleMask: [.titled, .closable, .miniaturizable],
+                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                 backing: .buffered, defer: false)
             window.title = "NewTerm"
+            // The content draws its own header under a transparent title bar.
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.backgroundColor = NSColor(red: 0.065, green: 0.072, blue: 0.095, alpha: 1)
             window.isReleasedWhenClosed = false
-            window.contentViewController = NSHostingController(
-                rootView: SettingsView(store: store))
+            let hosting = NSHostingController(rootView: SettingsView(store: store))
+            // The content extends under the title bar and fills a window of fixed
+            // size; the hosting controller must not add the title bar inset on top.
+            hosting.sizingOptions = []
+            window.contentViewController = hosting
+            window.setContentSize(SettingsView.windowSize)
             window.center()
             self.window = window
         }

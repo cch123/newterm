@@ -2,79 +2,187 @@ import FinderSync
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Visual language shared with the app icon: dark slate, green prompt.
+enum Theme {
+    static let accent = Color(red: 0.30, green: 0.87, blue: 0.56)
+    static let warning = Color(red: 1.0, green: 0.72, blue: 0.30)
+    static let backgroundTop = Color(red: 0.125, green: 0.14, blue: 0.185)
+    static let backgroundBottom = Color(red: 0.065, green: 0.072, blue: 0.095)
+    static let surface = Color.white.opacity(0.05)
+    static let surfaceHover = Color.white.opacity(0.085)
+    static let stroke = Color.white.opacity(0.09)
+    static let dim = Color.white.opacity(0.5)
+    static let menuSelection = Color(red: 0.16, green: 0.47, blue: 0.96)
+
+    static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .monospaced)
+    }
+}
+
+/// Layout:
+///
+///     ┌ header: prompt wordmark ─────────── Finder status / actions ┐
+///     ├ live preview of the Finder menu ─┬─ panes: terminals,       ┤
+///     │ (follows every setting change)   │  editors, menu options   │
+///     └──────────────────────────────────┴──────────────────────────┘
+///
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
     @State private var extensionEnabled = FIFinderSyncController.isExtensionEnabled
     @State private var isWorking = false
+    @State private var pane: Pane = .terminals
+    @Namespace private var paneSelection
+
+    static let windowSize = CGSize(width: 860, height: 580)
+
+    enum Pane: CaseIterable {
+        case terminals, editors, menu
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            extensionStatus
-
-            TabView {
-                AppListTab(store: store, kind: .terminal)
-                    .tabItem { Text(L("Terminals", "终端")) }
-                AppListTab(store: store, kind: .editor)
-                    .tabItem { Text(L("Editors & Other Apps", "编辑器与其他应用")) }
-                MenuTab(store: store)
-                    .tabItem { Text(L("Menu", "菜单")) }
+        VStack(spacing: 0) {
+            header
+            Rectangle().fill(Theme.stroke).frame(height: 1)
+            HStack(spacing: 0) {
+                PreviewColumn(config: store.config)
+                    .frame(width: 310)
+                Rectangle().fill(Theme.stroke).frame(width: 1)
+                content
             }
         }
-        .padding(20)
-        .frame(width: 540, height: 620)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            LinearGradient(colors: [Theme.backgroundTop, Theme.backgroundBottom],
+                           startPoint: .top, endPoint: .bottom))
+        // The header shares the row of the window's traffic lights.
+        .ignoresSafeArea()
+        .preferredColorScheme(.dark)
+        .tint(Theme.accent)
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.didBecomeActiveNotification)) { _ in
             extensionEnabled = FIFinderSyncController.isExtensionEnabled
         }
     }
 
-    /// Setup section: one-click enabling of the Finder extension, then a
-    /// pointer to the toolbar button once the extension is active.
-    private var extensionStatus: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: extensionEnabled
-                      ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(extensionEnabled ? .green : .orange)
-                Text(extensionEnabled
-                     ? L("NewTerm is added to the Finder context menu",
-                         "NewTerm 已添加到 Finder 右键菜单")
-                     : L("NewTerm is not in the Finder context menu yet",
-                         "NewTerm 尚未添加到 Finder 右键菜单"))
-                Spacer()
-                if isWorking {
-                    ProgressView().controlSize(.small)
-                }
-                if extensionEnabled {
-                    Button(L("Extension Settings…", "扩展设置…")) {
-                        FIFinderSyncController.showExtensionManagementInterface()
-                    }
-                } else {
-                    Button(L("Add to Finder", "添加到 Finder")) { addToFinder() }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(isWorking)
-                }
+    // MARK: - Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 7) {
+                Text("❯").foregroundStyle(Theme.accent)
+                Text("newterm").foregroundStyle(.white)
+                BlinkingCursor()
             }
+            .font(Theme.mono(15, weight: .semibold))
+
+            Spacer()
+
+            if isWorking {
+                ProgressView().controlSize(.small)
+            }
+            StatusPill(
+                color: extensionEnabled ? Theme.accent : Theme.warning,
+                text: extensionEnabled
+                    ? L("Connected to Finder", "已接入 Finder")
+                    : L("Not added to Finder yet", "尚未添加到 Finder"))
+
             if extensionEnabled {
-                HStack(spacing: 8) {
-                    Image(systemName: "hand.point.up.left")
-                        .foregroundStyle(.secondary)
-                    Text(L("Toolbar button: in Finder choose View > Customize Toolbar…, then drag NewTerm into the toolbar. Menu items missing? Restart Finder.",
-                           "工具栏按钮：在 Finder 中选择“显示 > 自定义工具栏…”，把 NewTerm 拖进工具栏。没看到菜单项时，请重新启动 Finder。"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button(L("Restart Finder", "重新启动 Finder")) {
-                        if confirmFinderRestart(enabling: false) {
-                            restartFinder()
-                        }
+                Button(L("Restart Finder", "重启 Finder")) {
+                    if confirmFinderRestart(enabling: false) {
+                        restartFinder()
                     }
-                    .disabled(isWorking)
                 }
+                .buttonStyle(GhostButtonStyle())
+                .disabled(isWorking)
+                .help(L("Restart Finder if the menu items do not appear.",
+                        "没看到菜单项时，重新启动 Finder。"))
+                Button {
+                    FIFinderSyncController.showExtensionManagementInterface()
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .buttonStyle(GhostButtonStyle())
+                .help(L("Extension Settings…", "扩展设置…"))
+            } else {
+                Button(L("Add to Finder", "添加到 Finder")) { addToFinder() }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isWorking)
             }
         }
+        // Leading inset keeps clear of the window's traffic lights.
+        .padding(.leading, 84)
+        .padding(.trailing, 14)
+        .frame(height: 44)
     }
+
+    // MARK: - Content
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            paneSwitcher
+            switch pane {
+            case .terminals: AppListPane(store: store, kind: .terminal)
+            case .editors: AppListPane(store: store, kind: .editor)
+            case .menu: MenuPane(store: store)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var paneSwitcher: some View {
+        HStack(spacing: 2) {
+            ForEach(Pane.allCases, id: \.self) { item in
+                let selected = item == pane
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { pane = item }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(title(of: item))
+                        if let count = count(of: item) {
+                            Text("\(count)")
+                                .font(Theme.mono(11, weight: .medium))
+                                .opacity(0.65)
+                        }
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(selected ? Color.black : Color.white.opacity(0.72))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background {
+                        if selected {
+                            Capsule().fill(Theme.accent)
+                                .matchedGeometryEffect(id: "pane", in: paneSelection)
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Theme.surface))
+        .overlay(Capsule().strokeBorder(Theme.stroke))
+    }
+
+    private func title(of pane: Pane) -> String {
+        switch pane {
+        case .terminals: return L("Terminals", "终端")
+        case .editors: return L("Editors & Apps", "编辑器与应用")
+        case .menu: return L("Menu", "菜单")
+        }
+    }
+
+    private func count(of pane: Pane) -> Int? {
+        switch pane {
+        case .terminals: return store.config.enabledApps(.terminal).count
+        case .editors: return store.config.enabledApps(.editor).count
+        case .menu: return nil
+        }
+    }
+
+    // MARK: - Finder integration
 
     /// "Add to Finder": enable the extension, then restart Finder so the
     /// context menu items and the toolbar item show up immediately.
@@ -138,102 +246,288 @@ struct SettingsView: View {
     }
 }
 
-/// Default picker plus a reorderable list of apps for one kind.
-private struct AppListTab: View {
+// MARK: - Live preview
+
+/// Left column: a drawn Finder window whose context menu mirrors the menu the
+/// extension builds from the current config, plus the equivalent command.
+private struct PreviewColumn: View {
+    let config: Config
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("LIVE PREVIEW", "实时预览"))
+                .font(Theme.mono(10.5, weight: .semibold))
+                .tracking(1.4)
+                .foregroundStyle(Theme.dim)
+
+            FinderMock(items: MenuPreview.items(for: config), grouped: config.groupInSubmenu)
+                .animation(.spring(response: 0.35, dampingFraction: 0.85), value: previewKey)
+
+            Spacer(minLength: 0)
+
+            commandLine
+
+            Text(L("Toolbar button: Finder ❯ View ❯ Customize Toolbar…",
+                   "工具栏按钮：Finder ❯ 显示 ❯ 自定义工具栏…"))
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(18)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// What choosing the first menu item amounts to.
+    private var commandLine: some View {
+        HStack(spacing: 6) {
+            Text("❯").foregroundStyle(Theme.accent)
+            Text("open -a").foregroundStyle(Theme.dim)
+            Text(config.defaultApp(.terminal)?.name ?? "—")
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Text("newterm/").foregroundStyle(Theme.dim)
+            Spacer(minLength: 0)
+        }
+        .font(Theme.mono(11.5))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color.black.opacity(0.32)))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.stroke))
+    }
+
+    /// Changes whenever the previewed menu changes, to drive the animation.
+    private var previewKey: [String] {
+        MenuPreview.items(for: config).map(\.title) + [config.groupInSubmenu ? "grouped" : "flat"]
+    }
+}
+
+/// Mirrors `FinderSync.menu(for:)` for the context menu on a folder.
+private enum MenuPreview {
+    struct Item: Identifiable {
+        var title: String
+        var icon: NSImage?
+        var symbol: String?
+        var hasSubmenu = false
+        var id: String { title }
+    }
+
+    static func items(for config: Config) -> [Item] {
+        var items: [Item] = []
+        var hasOthers = false
+        for kind in config.menuKinds {
+            guard let app = config.defaultApp(kind) else { continue }
+            items.append(Item(
+                title: L("Open in \(app.name)", "在 \(app.name) 中打开"),
+                icon: NSWorkspace.shared.icon(forFile: app.path)))
+            hasOthers = hasOthers || config.enabledApps(kind).count > 1
+        }
+        if config.showOthersSubmenu, hasOthers {
+            items.append(Item(
+                title: L("Open in Other App", "用其他应用打开"), hasSubmenu: true))
+        }
+        if items.isEmpty {
+            items.append(Item(title: L("Open Terminal Here", "在此处打开终端"), symbol: "terminal"))
+        }
+        if config.showCopyPath {
+            items.append(Item(title: L("Copy Path", "拷贝路径"), symbol: "doc.on.doc"))
+        }
+        return items
+    }
+}
+
+private struct FinderMock: View {
+    let items: [MenuPreview.Item]
+    let grouped: Bool
+
+    private let files: [(name: String, folder: Bool)] = [
+        ("api-server", true), ("newterm", true), ("notes", true),
+        ("README.md", false), ("todo.txt", false),
+    ]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Circle().fill(Color.white.opacity(0.16)).frame(width: 9, height: 9)
+                }
+                Text("Projects")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.leading, 6)
+                Spacer()
+                Text(">_")
+                    .font(Theme.mono(9.5, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2.5)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.1)))
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 32)
+
+            Rectangle().fill(Theme.stroke).frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(files, id: \.name) { file in
+                    HStack(spacing: 7) {
+                        Image(systemName: file.folder ? "folder.fill" : "doc.text.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(file.folder
+                                ? Color(red: 0.35, green: 0.66, blue: 0.98) : Color.white.opacity(0.4))
+                            .frame(width: 15)
+                        Text(file.name)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.85))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 11)
+                    .frame(height: 23)
+                    .background(file.name == "newterm" ? Theme.menuSelection.opacity(0.28) : .clear)
+                }
+            }
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+
+            Spacer(minLength: 0)
+        }
+        .frame(height: 300)
+        .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.045)))
+        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.stroke))
+        .overlay(alignment: .topLeading) {
+            menus.offset(x: 58, y: 84)
+        }
+    }
+
+    @ViewBuilder
+    private var menus: some View {
+        if grouped {
+            // Collapsed form: a single "NewTerm" item whose submenu holds everything.
+            VStack(alignment: .leading, spacing: 5) {
+                MockMenu(items: [MenuPreview.Item(
+                    title: "NewTerm", symbol: "terminal", hasSubmenu: true)])
+                MockMenu(items: items, highlightFirst: false)
+                    .padding(.leading, 26)
+            }
+        } else {
+            MockMenu(items: items)
+        }
+    }
+}
+
+private struct MockMenu: View {
+    let items: [MenuPreview.Item]
+    var highlightFirst = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                let selected = index == 0 && highlightFirst
+                HStack(spacing: 7) {
+                    Group {
+                        if let icon = item.icon {
+                            Image(nsImage: icon).resizable()
+                        } else if let symbol = item.symbol {
+                            Image(systemName: symbol)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.white.opacity(selected ? 1 : 0.75))
+                        } else {
+                            Color.clear
+                        }
+                    }
+                    .frame(width: 15, height: 15)
+                    Text(item.title)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(selected ? 1 : 0.9))
+                        .lineLimit(1)
+                    Spacer(minLength: 10)
+                    if item.hasSubmenu {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 23)
+                .background(RoundedRectangle(cornerRadius: 5)
+                    .fill(selected ? Theme.menuSelection : .clear))
+            }
+        }
+        .padding(5)
+        .frame(width: 208)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color(red: 0.17, green: 0.185, blue: 0.23)))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.13)))
+        .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
+    }
+}
+
+// MARK: - App list pane
+
+/// Reorderable list of apps for one kind. The default app is chosen on the row itself.
+private struct AppListPane: View {
     @ObservedObject var store: SettingsStore
     let kind: AppKind
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Picker(kind == .terminal
-                   ? L("Default terminal", "默认终端")
-                   : L("Default editor", "默认编辑器"),
-                   selection: defaultSelection) {
-                ForEach(store.config.enabledApps(kind)) { app in
-                    Text(app.name).tag(app.bundleID)
-                }
-            }
-            .disabled(store.config.enabledApps(kind).isEmpty)
-
+        VStack(alignment: .leading, spacing: 10) {
             List {
                 ForEach($store.config[dynamicMember: kind.listKeyPath]) { $app in
-                    row($app)
+                    AppRow(
+                        app: $app,
+                        isDefault: store.config.defaultApp(kind)?.bundleID == app.bundleID,
+                        makeDefault: { store.config[keyPath: kind.defaultKeyPath] = app.bundleID },
+                        remove: { store.remove(app, kind: kind) })
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
                 }
                 .onMove { source, destination in
                     store.move(kind: kind, fromOffsets: source, toOffset: destination)
                 }
             }
-            .listStyle(.bordered)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            // Cancel the list's built-in horizontal inset so rows align with the pane.
+            .padding(.horizontal, -8)
             .overlay {
                 if store.config.apps(kind).isEmpty {
                     Text(L("Nothing detected", "未检测到应用"))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.dim)
                 }
             }
 
             Text(kind == .terminal
                  ? L("Drag to reorder. A terminal opens at the selected folder, or at the parent folder of a selected file.",
-                     "拖动可调整菜单顺序。终端在所选文件夹打开；选中文件时在其父文件夹打开。")
-                 : L("Drag to reorder. These apps receive all selected items, so any app that opens files or folders can be added (e.g. a Git client).",
-                     "拖动可调整菜单顺序。这些应用会收到全部选中项，因此可以添加任何能打开文件或文件夹的应用（例如 Git 客户端）。"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                     "拖动调整菜单顺序。终端在所选文件夹打开；选中文件时在其父文件夹打开。")
+                 : L("Drag to reorder. These apps receive every selected item, so any app that opens files or folders can be added.",
+                     "拖动调整菜单顺序。这些应用会收到全部选中项，任何能打开文件或文件夹的应用都可以添加。"))
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack {
+            HStack(spacing: 8) {
                 Button(L("Rescan", "重新扫描")) { store.rescan() }
+                    .buttonStyle(GhostButtonStyle())
                 Button(L("Add App…", "添加应用…")) { pickCustomApp() }
+                    .buttonStyle(GhostButtonStyle())
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.warning)
+                        .lineLimit(2)
+                }
                 Spacer()
                 if kind == .terminal {
-                    Button(L("Test", "测试")) { test() }
-                        .disabled(store.config.defaultApp(.terminal) == nil)
+                    Button {
+                        test()
+                    } label: {
+                        Label(L("Test", "测试"), systemImage: "play.fill")
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(store.config.defaultApp(.terminal) == nil)
                 }
             }
-
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-            }
         }
-        .padding(12)
-    }
-
-    private func row(_ app: Binding<AppEntry>) -> some View {
-        let entry = app.wrappedValue
-        return HStack(spacing: 10) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: entry.path))
-                .resizable()
-                .frame(width: 28, height: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(entry.name)
-                Text(entry.bundleID)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if entry.isCustom {
-                Button {
-                    store.remove(entry, kind: kind)
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .help(L("Remove", "移除"))
-            }
-            Toggle("", isOn: app.enabled)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-        }
-        .padding(.vertical, 2)
-    }
-
-    private var defaultSelection: Binding<String> {
-        Binding(
-            get: { store.config.defaultApp(kind)?.bundleID ?? "" },
-            set: { store.config[keyPath: kind.defaultKeyPath] = $0 })
     }
 
     private func pickCustomApp() {
@@ -255,32 +549,210 @@ private struct AppListTab: View {
     }
 }
 
+private struct AppRow: View {
+    @Binding var app: AppEntry
+    let isDefault: Bool
+    let makeDefault: () -> Void
+    let remove: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(hovering ? 0.45 : 0.18))
+
+            Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
+                .resizable()
+                .frame(width: 32, height: 32)
+                .saturation(app.enabled ? 1 : 0)
+                .opacity(app.enabled ? 1 : 0.45)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.name)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(app.enabled ? 1 : 0.45))
+                Text(app.bundleID)
+                    .font(Theme.mono(10.5))
+                    .foregroundStyle(.white.opacity(app.enabled ? 0.42 : 0.25))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            if isDefault {
+                Text(L("DEFAULT", "默认"))
+                    .font(Theme.mono(10, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Capsule().fill(Theme.accent))
+            } else if app.enabled, hovering {
+                Button(L("Set as default", "设为默认"), action: makeDefault)
+                    .buttonStyle(GhostButtonStyle(compact: true))
+            }
+
+            if app.isCustom, hovering {
+                Button(action: remove) {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(GhostButtonStyle(compact: true))
+                .help(L("Remove", "移除"))
+            }
+
+            Toggle("", isOn: $app.enabled)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 52)
+        .background(RoundedRectangle(cornerRadius: 11)
+            .fill(hovering ? Theme.surfaceHover : Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 11)
+            .strokeBorder(isDefault ? Theme.accent.opacity(0.55) : Theme.stroke))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+// MARK: - Menu pane
+
 /// Options controlling the shape of the Finder menus.
-private struct MenuTab: View {
+private struct MenuPane: View {
     @ObservedObject var store: SettingsStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Toggle(L("Show editors and other apps", "显示编辑器与其他应用"),
-                   isOn: $store.config.showEditors)
-            Toggle(L("Show non-default apps in an “Open in Other App” submenu",
-                     "在“用其他应用打开”子菜单中显示非默认应用"),
-                   isOn: $store.config.showOthersSubmenu)
-            Toggle(L("Show “Copy Path”", "显示“拷贝路径”"),
-                   isOn: $store.config.showCopyPath)
-            Toggle(L("Group all items in a single “NewTerm” submenu",
-                     "将全部菜单项收进一个“NewTerm”子菜单"),
-                   isOn: $store.config.groupInSubmenu)
-
-            Text(L("The Finder toolbar button always lists every enabled app. Add it via View > Customize Toolbar… in Finder.",
-                   "Finder 工具栏按钮始终列出全部已启用的应用。可在 Finder 的“显示 > 自定义工具栏…”中添加该按钮。"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer()
+        VStack(spacing: 8) {
+            OptionCard(
+                symbol: "chevron.left.forwardslash.chevron.right",
+                title: L("Editors and other apps", "编辑器与其他应用"),
+                detail: L("Add the default editor to the menu.", "在菜单中加入默认编辑器。"),
+                isOn: $store.config.showEditors)
+            OptionCard(
+                symbol: "list.bullet.indent",
+                title: L("“Open in Other App” submenu", "“用其他应用打开”子菜单"),
+                detail: L("Offer the remaining enabled apps in a submenu.",
+                          "把其余已启用的应用收进一个子菜单。"),
+                isOn: $store.config.showOthersSubmenu)
+            OptionCard(
+                symbol: "doc.on.doc",
+                title: L("Copy Path", "拷贝路径"),
+                detail: L("Copy the paths of the selected items, one per line.",
+                          "拷贝所选项目的路径，每行一个。"),
+                isOn: $store.config.showCopyPath)
+            OptionCard(
+                symbol: "rectangle.compress.vertical",
+                title: L("Single “NewTerm” submenu", "收进一个“NewTerm”子菜单"),
+                detail: L("Keep the context menu short: one item holds everything.",
+                          "保持右键菜单简短：全部菜单项收在一项之内。"),
+                isOn: $store.config.groupInSubmenu)
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
+    }
+}
+
+private struct OptionCard: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 13) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isOn ? Theme.accent : Theme.dim)
+                .frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 8)
+                    .fill(isOn ? Theme.accent.opacity(0.14) : Color.white.opacity(0.05)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.white)
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.dim)
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: $isOn.animation(.spring(response: 0.3, dampingFraction: 0.85)))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 13)
+        .frame(height: 60)
+        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.stroke))
+    }
+}
+
+// MARK: - Shared controls
+
+private struct StatusPill: View {
+    let color: Color
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+                .shadow(color: color.opacity(0.9), radius: 4)
+            Text(text)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.88))
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5.5)
+        .background(Capsule().fill(color.opacity(0.13)))
+        .overlay(Capsule().strokeBorder(color.opacity(0.32)))
+    }
+}
+
+private struct BlinkingCursor: View {
+    @State private var visible = true
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 1.5)
+            .fill(Theme.accent)
+            .frame(width: 8, height: 16)
+            .opacity(visible ? 1 : 0.1)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
+                    visible = false
+                }
+            }
+    }
+}
+
+private struct GhostButtonStyle: ButtonStyle {
+    var compact = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: compact ? 11 : 12, weight: .medium))
+            .foregroundStyle(.white.opacity(isEnabled ? 0.88 : 0.35))
+            .padding(.horizontal, compact ? 8 : 11)
+            .padding(.vertical, compact ? 3.5 : 5.5)
+            .background(Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.16 : 0.07)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.13)))
+            .contentShape(Capsule())
+    }
+}
+
+private struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.black.opacity(isEnabled ? 0.92 : 0.5))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 5.5)
+            .background(Capsule().fill(Theme.accent.opacity(
+                !isEnabled ? 0.35 : configuration.isPressed ? 0.75 : 1)))
+            .contentShape(Capsule())
     }
 }
