@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
     @State private var extensionEnabled = FIFinderSyncController.isExtensionEnabled
+    @State private var isWorking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -20,26 +21,120 @@ struct SettingsView: View {
             }
         }
         .padding(20)
-        .frame(width: 520, height: 580)
+        .frame(width: 540, height: 620)
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.didBecomeActiveNotification)) { _ in
             extensionEnabled = FIFinderSyncController.isExtensionEnabled
         }
     }
 
+    /// Setup section: one-click enabling of the Finder extension, then a
+    /// pointer to the toolbar button once the extension is active.
     private var extensionStatus: some View {
-        HStack(spacing: 8) {
-            Image(systemName: extensionEnabled
-                  ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(extensionEnabled ? .green : .orange)
-            Text(extensionEnabled
-                 ? L("Finder extension is enabled", "Finder 扩展已启用")
-                 : L("Finder extension is not enabled", "Finder 扩展未启用"))
-            Spacer()
-            Button(L("Extension Settings…", "扩展设置…")) {
-                FIFinderSyncController.showExtensionManagementInterface()
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: extensionEnabled
+                      ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(extensionEnabled ? .green : .orange)
+                Text(extensionEnabled
+                     ? L("NewTerm is added to the Finder context menu",
+                         "NewTerm 已添加到 Finder 右键菜单")
+                     : L("NewTerm is not in the Finder context menu yet",
+                         "NewTerm 尚未添加到 Finder 右键菜单"))
+                Spacer()
+                if isWorking {
+                    ProgressView().controlSize(.small)
+                }
+                if extensionEnabled {
+                    Button(L("Extension Settings…", "扩展设置…")) {
+                        FIFinderSyncController.showExtensionManagementInterface()
+                    }
+                } else {
+                    Button(L("Add to Finder", "添加到 Finder")) { addToFinder() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(isWorking)
+                }
+            }
+            if extensionEnabled {
+                HStack(spacing: 8) {
+                    Image(systemName: "hand.point.up.left")
+                        .foregroundStyle(.secondary)
+                    Text(L("Toolbar button: in Finder choose View > Customize Toolbar…, then drag NewTerm into the toolbar. Menu items missing? Restart Finder.",
+                           "工具栏按钮：在 Finder 中选择“显示 > 自定义工具栏…”，把 NewTerm 拖进工具栏。没看到菜单项时，请重新启动 Finder。"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button(L("Restart Finder", "重新启动 Finder")) {
+                        if confirmFinderRestart(enabling: false) {
+                            restartFinder()
+                        }
+                    }
+                    .disabled(isWorking)
+                }
             }
         }
+    }
+
+    /// "Add to Finder": enable the extension, then restart Finder so the
+    /// context menu items and the toolbar item show up immediately.
+    ///
+    ///     confirm ──> pluginkit -e use ──> enabled? ──no──> open System Settings
+    ///                                         │yes
+    ///                                         ▼
+    ///                                   restart Finder
+    ///
+    private func addToFinder() {
+        guard confirmFinderRestart(enabling: true) else { return }
+        isWorking = true
+        let extensionID = (Bundle.main.bundleIdentifier ?? "") + ".FinderSync"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pluginkit")
+        // The same election the switch in System Settings records.
+        process.arguments = ["-e", "use", "-i", extensionID]
+        process.terminationHandler = { _ in
+            // The election takes a moment to be reflected by FinderSync.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                extensionEnabled = FIFinderSyncController.isExtensionEnabled
+                if extensionEnabled {
+                    restartFinder()
+                } else {
+                    isWorking = false
+                    FIFinderSyncController.showExtensionManagementInterface()
+                }
+            }
+        }
+        do {
+            try process.run()
+        } catch {
+            isWorking = false
+            FIFinderSyncController.showExtensionManagementInterface()
+        }
+    }
+
+    private func restartFinder() {
+        isWorking = true
+        FinderRestarter.restart {
+            isWorking = false
+            extensionEnabled = FIFinderSyncController.isExtensionEnabled
+        }
+    }
+
+    private func confirmFinderRestart(enabling: Bool) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = enabling
+            ? L("Add NewTerm to Finder?", "将 NewTerm 添加到 Finder？")
+            : L("Restart Finder?", "重新启动 Finder？")
+        alert.informativeText = enabling
+            ? L("NewTerm will enable its Finder extension and restart Finder. Open Finder windows will close, and file operations in progress may be interrupted.",
+                "NewTerm 将启用 Finder 扩展并重新启动 Finder。已打开的 Finder 窗口会关闭，进行中的文件操作可能被中断。")
+            : L("Open Finder windows will close, and file operations in progress may be interrupted.",
+                "已打开的 Finder 窗口会关闭，进行中的文件操作可能被中断。")
+        alert.addButton(withTitle: enabling
+            ? L("Add and Restart Finder", "添加并重新启动 Finder")
+            : L("Restart Finder", "重新启动 Finder"))
+        alert.addButton(withTitle: L("Cancel", "取消"))
+        return alert.runModal() == .alertFirstButtonReturn
     }
 }
 

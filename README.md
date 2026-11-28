@@ -40,7 +40,7 @@ Anything else can be added with **Add App…** in the settings window.
 Requires macOS 13 or later.
 
 1. Download `NewTerm-x.y.z.zip` from [Releases](https://github.com/cch123/newterm/releases/latest), unzip it, and move `NewTerm.app` to `/Applications`.
-2. Open NewTerm. Click **Extension Settings…** and enable the NewTerm Finder extension.
+2. Open NewTerm and click **Add to Finder**. This enables the Finder extension and restarts Finder so the menu items appear.
 3. Choose your default terminal and editor.
 4. Optional: in Finder, choose **View > Customize Toolbar…** and drag the NewTerm button into the toolbar.
 

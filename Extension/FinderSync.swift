@@ -1,5 +1,6 @@
 import Cocoa
 import FinderSync
+import os
 
 /// Adds "Open in <app>" and "Copy Path" to Finder's context menus and toolbar.
 ///
@@ -14,6 +15,10 @@ import FinderSync
 ///     Copy Path
 ///
 final class FinderSync: FIFinderSync {
+    /// Diagnostics: `log stream --predicate 'subsystem == "io.github.cch123.NewTerm"'`.
+    /// Full paths are logged as private; only their shape is public.
+    private static let log = Logger(subsystem: "io.github.cch123.NewTerm", category: "FinderSync")
+
     /// Apps referenced by menu item tags of the last built menu.
     /// Finder only preserves `title`, `image`, `tag` and `action` of menu items.
     private var menuApps: [(app: AppEntry, kind: AppKind)] = []
@@ -132,6 +137,7 @@ final class FinderSync: FIFinderSync {
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
         guard menuKind != .contextualMenuForSidebar else { return nil }
         lastMenuKind = menuKind
+        Self.log.notice("menu requested, kind=\(menuKind.rawValue, privacy: .public)")
 
         let config = currentConfig()
         menuApps = []
@@ -228,8 +234,9 @@ final class FinderSync: FIFinderSync {
 
     @objc private func openApp(_ sender: AnyObject?) {
         let paths = targetItems().map(\.path)
-        guard !paths.isEmpty else { return }
         let tag = (sender as? NSMenuItem)?.tag ?? -1
+        Self.log.notice("open chosen, tag=\(tag, privacy: .public) targets=\(paths.count, privacy: .public)")
+        guard !paths.isEmpty else { return reportNoTarget() }
         var request = OpenRequest(paths: paths)
         if menuApps.indices.contains(tag) {
             request.kind = menuApps[tag].kind
@@ -240,23 +247,54 @@ final class FinderSync: FIFinderSync {
         }
     }
 
+    /// Virtual locations such as Recents have no folder of their own. The
+    /// extension has no UI of its own, so the host app shows the alert.
+    private func reportNoTarget() {
+        if let url = OpenRequest.noTargetURL {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     /// Copies the POSIX paths of the target items, one per line.
     @objc private func copyPath(_ sender: AnyObject?) {
         let paths = targetItems().map(\.path)
-        guard !paths.isEmpty else { return }
+        guard !paths.isEmpty else { return reportNoTarget() }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(paths.joined(separator: "\n"), forType: .string)
     }
 
-    /// Menu on selected items ──> the selection;
-    /// window background or toolbar ──> the folder shown by the window.
+    /// Resolution order (first non-empty wins):
+    ///
+    ///     menu on selected items      ──> selection, then window folder
+    ///     window background / toolbar ──> window folder, then selection
+    ///
+    /// The fallback covers virtual locations such as Recents, where the
+    /// window has no folder but selected items still have real paths.
     private func targetItems() -> [URL] {
         let controller = FIFinderSyncController.default()
-        if lastMenuKind == .contextualMenuForItems,
-           let selected = controller.selectedItemURLs(), !selected.isEmpty {
-            return selected
-        }
-        return controller.targetedURL().map { [$0] } ?? []
+        let selection = controller.selectedItemURLs() ?? []
+        let window = controller.targetedURL()
+        Self.log.notice("""
+            target window=\(window?.path ?? "nil", privacy: .private(mask: .hash)) \
+            scheme=\(window?.scheme ?? "-", privacy: .public) \
+            ext=\(window?.pathExtension ?? "-", privacy: .public) \
+            virtual=\(window.map(Self.isVirtualLocation) ?? false, privacy: .public) \
+            selection=\(selection.count, privacy: .public)
+            """)
+        let folder = window.flatMap { Self.isVirtualLocation($0) ? nil : [$0] } ?? []
+        let ordered = lastMenuKind == .contextualMenuForItems
+            ? [selection, folder] : [folder, selection]
+        return ordered.first { !$0.isEmpty } ?? []
+    }
+
+    /// Smart folders such as Recents are not browsable folders: Finder reports
+    /// them with a URL that is not an absolute file path, or as a saved-search
+    /// bundle (for the built-in ones, inside Finder.app).
+    private static func isVirtualLocation(_ url: URL) -> Bool {
+        !url.isFileURL
+            || !url.path.hasPrefix("/")
+            || ["cannedSearch", "savedSearch"].contains(url.pathExtension)
+            || url.path.hasPrefix("/System/Library/CoreServices/Finder.app/")
     }
 }

@@ -137,6 +137,17 @@ enum ConfigStore {
 struct OpenRequest {
     static let scheme = "newterm"
     static let host = "open"
+    /// `newterm://no-target`: asks the host app to tell the user that the
+    /// current Finder location has no folder and nothing is selected.
+    static let noTargetHost = "no-target"
+
+    static var noTargetURL: URL? {
+        URL(string: "\(scheme)://\(noTargetHost)")
+    }
+
+    static func isNoTarget(_ url: URL) -> Bool {
+        url.scheme == scheme && url.host == noTargetHost
+    }
 
     var paths: [String]
     var kind: AppKind = .terminal

@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 /// Two launch modes:
@@ -10,6 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = SettingsStore()
     private var window: NSWindow?
     private var handledURL = false
+
+    private static let log = Logger(subsystem: "io.github.cch123.NewTerm", category: "App")
+    private static var noTargetMessage: String {
+        L("This action is not available in this location.", "此位置无法执行该操作。")
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The Apple event that launched the process is still current here:
@@ -41,7 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - URL handling
 
     private func handle(_ url: URL) {
-        guard let request = OpenRequest(url: url) else { return quitIfHeadless() }
+        Self.log.notice("request received, host=\(url.host ?? "-", privacy: .public)")
+        if OpenRequest.isNoTarget(url) {
+            return fail(Self.noTargetMessage)
+        }
+        // A request without any absolute path must not fail silently.
+        guard let request = OpenRequest(url: url) else { return fail(Self.noTargetMessage) }
 
         if store.config.terminals.isEmpty && store.config.editors.isEmpty {
             store.rescan()  // Extension used before the settings window was ever opened.
@@ -68,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Launcher.open(paths: paths, in: app, kind: request.kind) { [weak self] error in
+            Self.log.notice("launch finished, app=\(app.bundleID, privacy: .public) error=\(error?.localizedDescription ?? "none", privacy: .public)")
             if let error {
                 self?.fail(error.localizedDescription)
             } else {

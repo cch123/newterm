@@ -35,10 +35,12 @@ install:
 	-pkill -x NewTermFinder
 	rm -rf "$(DEST)"
 	cp -R "$(BUILT)" "$(DEST)"
-	# xcodebuild registers the build product with LaunchServices; unregister it
-	# so the copy in /Applications is the one Finder loads.
-	-pluginkit -r "$(CURDIR)/$(BUILT)/Contents/PlugIns/NewTermFinder.appex"
-	-$(LSREGISTER) -u "$(CURDIR)/$(BUILT)"
+	# xcodebuild registers build products with LaunchServices; unregister every
+	# copy under build/ so the one in /Applications is the only one Finder sees.
+	-find "$(CURDIR)/build" -name "$(APP)" -type d -prune 2>/dev/null | while read -r app; do \
+		pluginkit -r "$$app/Contents/PlugIns/NewTermFinder.appex" 2>/dev/null; \
+		$(LSREGISTER) -u "$$app"; \
+	done
 	$(LSREGISTER) -f "$(DEST)"
 	pluginkit -a "$(DEST)/Contents/PlugIns/NewTermFinder.appex"
 	pluginkit -e use -i $(EXT_ID)

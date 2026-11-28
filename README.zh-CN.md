@@ -40,7 +40,7 @@
 需要 macOS 13 或更高版本。
 
 1. 从 [Releases](https://github.com/cch123/newterm/releases/latest) 下载 `NewTerm-x.y.z.zip`，解压后把 `NewTerm.app` 移到 `/Applications`。
-2. 打开 NewTerm，点击 **扩展设置…**，启用 NewTerm 的 Finder 扩展。
+2. 打开 NewTerm，点击 **添加到 Finder**。它会启用 Finder 扩展并重新启动 Finder，使菜单项立即出现。
 3. 选择默认终端和默认编辑器。
 4. 可选：在 Finder 中选择 **显示 > 自定义工具栏…**，把 NewTerm 按钮拖进工具栏。
 
