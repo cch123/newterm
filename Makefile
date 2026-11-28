@@ -14,8 +14,10 @@ SIGN_IDENTITY ?= Developer ID Application
 ARCHIVE       := build/NewTerm.xcarchive
 NOTARIZED     := build/notarized/$(APP)
 DIST_ZIP      := build/NewTerm-$(VERSION).zip
+DIST_DMG      := build/NewTerm-$(VERSION).dmg
+DMG_ENV       := build/.dmgenv
 
-.PHONY: gen build install uninstall clean archive notarize dist
+.PHONY: gen build install uninstall clean archive notarize dmg dist
 
 App/AppIcon.icns: scripts/make-icon.swift
 	swift scripts/make-icon.swift $@
@@ -79,7 +81,27 @@ notarize:
 	ditto -c -k --keepParent "$(NOTARIZED)" "$(DIST_ZIP)"
 	@echo "Created $(DIST_ZIP)"
 
-dist: archive notarize
+# dmgbuild writes the window layout (.DS_Store) directly, without scripting Finder.
+$(DMG_ENV)/bin/dmgbuild:
+	python3 -m venv "$(DMG_ENV)"
+	"$(DMG_ENV)/bin/pip" install --quiet dmgbuild
+
+# Drag-to-install disk image built from the notarized, stapled app.
+# The image is signed; the app inside carries the notarization ticket.
+dmg: $(DMG_ENV)/bin/dmgbuild
+	@test -d "$(NOTARIZED)" || { echo "$(NOTARIZED) not found; run make notarize first"; exit 1; }
+	swift scripts/make-dmg-background.swift build/dmg-background.tiff
+	rm -f "$(DIST_DMG)"
+	"$(DMG_ENV)/bin/dmgbuild" -s scripts/dmg-settings.py \
+		-D app="$(CURDIR)/$(NOTARIZED)" \
+		-D background="$(CURDIR)/build/dmg-background.tiff" \
+		-D icon="$(CURDIR)/App/AppIcon.icns" \
+		"NewTerm" "$(DIST_DMG)"
+	codesign --sign "$(SIGN_IDENTITY)" --timestamp "$(DIST_DMG)"
+	codesign --verify --verbose=2 "$(DIST_DMG)"
+	@echo "Created $(DIST_DMG)"
+
+dist: archive notarize dmg
 
 clean:
 	rm -rf build NewTerm.xcodeproj

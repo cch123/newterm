@@ -43,7 +43,7 @@ Anything else can be added with **Add App…** in the settings window.
 
 Requires macOS 13 or later.
 
-1. Download `NewTerm-x.y.z.zip` from [Releases](https://github.com/cch123/newterm/releases/latest), unzip it, and move `NewTerm.app` to `/Applications`.
+1. Download `NewTerm-x.y.z.dmg` from [Releases](https://github.com/cch123/newterm/releases/latest), open it, and drag NewTerm onto the Applications folder. A `.zip` of the app is also provided.
 2. Open NewTerm and click **Add to Finder**. This enables the Finder extension and restarts Finder so the menu items appear.
 3. Choose your default terminal and editor.
 4. Optional: in Finder, choose **View > Customize Toolbar…** and drag the NewTerm button into the toolbar.
@@ -78,10 +78,10 @@ make uninstall
 Release builds are signed with a Developer ID certificate and notarized:
 
 ```sh
-make dist TEAM_ID=XXXXXXXXXX
+make dist TEAM_ID=XXXXXXXXXX   # build/NewTerm-x.y.z.zip and .dmg
 ```
 
-Notarization uses the developer account signed in to Xcode (Settings > Accounts).
+Notarization uses the developer account signed in to Xcode (Settings > Accounts). The disk image is built with [dmgbuild](https://github.com/dmgbuild/dmgbuild), which `make` installs into a virtual environment under `build/`.
 
 To add a terminal or editor to the built-in catalog, edit `AppCatalog` in [`App/Launcher.swift`](App/Launcher.swift).
 
