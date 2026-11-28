@@ -51,6 +51,8 @@ struct Config: Codable {
     /// Offer the non-default enabled apps in an "Open in Other App" submenu.
     var showOthersSubmenu = true
     var showCopyPath = true
+    /// The first-launch intro has been shown and dismissed.
+    var onboarded = false
 
     init() {}
 
@@ -70,6 +72,8 @@ struct Config: Codable {
             ?? defaults.showOthersSubmenu
         showCopyPath = try container.decodeIfPresent(Bool.self, forKey: .showCopyPath)
             ?? defaults.showCopyPath
+        onboarded = try container.decodeIfPresent(Bool.self, forKey: .onboarded)
+            ?? defaults.onboarded
     }
 
     func apps(_ kind: AppKind) -> [AppEntry] {

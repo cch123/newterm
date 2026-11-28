@@ -31,6 +31,7 @@ struct SettingsView: View {
     @State private var extensionEnabled = FIFinderSyncController.isExtensionEnabled
     @State private var isWorking = false
     @State private var pane: Pane = .terminals
+    @State private var scanMode: ScanMode?
     @Namespace private var paneSelection
 
     static let windowSize = CGSize(width: 860, height: 580)
@@ -52,6 +53,28 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Backdrop())
+        .overlay {
+            if let scanMode {
+                ScanView(
+                    mode: scanMode,
+                    config: store.config,
+                    extensionEnabled: extensionEnabled,
+                    primaryAction: {
+                        let needsSetup = !extensionEnabled
+                        dismissScan()
+                        if needsSetup {
+                            addToFinder()
+                        }
+                    },
+                    dismiss: dismissScan)
+                    .transition(.opacity)
+            }
+        }
+        .onAppear {
+            if !store.config.onboarded {
+                scanMode = .intro
+            }
+        }
         // The header shares the row of the window's traffic lights.
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
@@ -66,12 +89,19 @@ struct SettingsView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 7) {
-                Text("❯").foregroundStyle(Theme.accent)
-                Text("newterm").foregroundStyle(.white)
-                BlinkingCursor()
+            Button {
+                withAnimation(.easeOut(duration: 0.25)) { scanMode = .intro }
+            } label: {
+                HStack(spacing: 7) {
+                    Text("❯").foregroundStyle(Theme.accent)
+                    Text("newterm").foregroundStyle(.white)
+                    BlinkingCursor()
+                }
+                .font(Theme.mono(15, weight: .semibold))
+                .contentShape(Rectangle())
             }
-            .font(Theme.mono(15, weight: .semibold))
+            .buttonStyle(.plain)
+            .help(L("Replay the intro", "重播引导动画"))
 
             Spacer()
 
@@ -120,8 +150,8 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             paneSwitcher
             switch pane {
-            case .terminals: AppListPane(store: store, kind: .terminal)
-            case .editors: AppListPane(store: store, kind: .editor)
+            case .terminals: AppListPane(store: store, kind: .terminal, rescan: rescan)
+            case .editors: AppListPane(store: store, kind: .editor, rescan: rescan)
             case .menu: MenuPane(store: store)
             }
         }
@@ -177,6 +207,21 @@ struct SettingsView: View {
         case .terminals: return store.config.enabledApps(.terminal).count
         case .editors: return store.config.enabledApps(.editor).count
         case .menu: return nil
+        }
+    }
+
+    private func dismissScan() {
+        store.config.onboarded = true
+        withAnimation(.easeOut(duration: 0.35)) { scanMode = nil }
+    }
+
+    /// Re-detects installed apps and replays the scan sequence, marking what is new.
+    private func rescan() {
+        let before = Set((store.config.terminals + store.config.editors).map(\.bundleID))
+        store.rescan()
+        let after = (store.config.terminals + store.config.editors).map(\.bundleID)
+        withAnimation(.easeOut(duration: 0.25)) {
+            scanMode = .rescan(newBundleIDs: Set(after).subtracting(before))
         }
     }
 
@@ -241,6 +286,210 @@ struct SettingsView: View {
             : L("Restart Finder", "重新启动 Finder"))
         alert.addButton(withTitle: L("Cancel", "取消"))
         return alert.runModal() == .alertFirstButtonReturn
+    }
+}
+
+// MARK: - Scan sequence
+
+/// Why the scan sequence is shown.
+enum ScanMode: Equatable {
+    /// First launch (or replayed from the wordmark): ends with a call to action.
+    case intro
+    /// The Rescan button: marks newly found apps and closes by itself.
+    case rescan(newBundleIDs: Set<String>)
+}
+
+/// Stages what the app does on its own: scan the Mac and list what it found.
+///
+///     stage 0  the command is typed at the prompt
+///     stage 1  scanning line
+///     stage 2  detected apps appear one by one
+///     stage 3  summary; intro ──> actions, rescan ──> closes after a moment
+///
+private struct ScanView: View {
+    let mode: ScanMode
+    let config: Config
+    let extensionEnabled: Bool
+    let primaryAction: () -> Void
+    let dismiss: () -> Void
+
+    @State private var typed = ""
+    @State private var stage = 0
+    @State private var revealed = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var apps: [AppEntry] { config.terminals + config.editors }
+
+    private var newBundleIDs: Set<String> {
+        if case .rescan(let ids) = mode { return ids }
+        return []
+    }
+
+    private var isIntro: Bool { mode == .intro }
+
+    var body: some View {
+        ZStack {
+            Backdrop()
+
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 12) {
+                    Text("❯").foregroundStyle(Theme.accent)
+                    Text(typed).foregroundStyle(.white)
+                    BlinkingCursor(width: 14, height: 30)
+                }
+                .font(Theme.mono(30, weight: .bold))
+
+                if stage >= 1 {
+                    HStack(spacing: 8) {
+                        Text(L("scanning installed apps…", "正在扫描已安装的应用…"))
+                        if stage == 1 {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(L("done", "完成")).foregroundStyle(Theme.accent)
+                        }
+                    }
+                    .font(Theme.mono(13))
+                    .foregroundStyle(Theme.dim)
+                    .transition(.opacity)
+                }
+
+                if stage >= 2, !apps.isEmpty {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 72), spacing: 10)],
+                        alignment: .leading, spacing: 14
+                    ) {
+                        ForEach(Array(apps.enumerated()), id: \.offset) { index, app in
+                            let shown = index < revealed
+                            VStack(spacing: 6) {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
+                                    .resizable()
+                                    .frame(width: 46, height: 46)
+                                    .shadow(color: .black.opacity(0.4), radius: 6, y: 3)
+                                    .overlay(alignment: .topTrailing) {
+                                        if newBundleIDs.contains(app.bundleID) {
+                                            Text(L("NEW", "新"))
+                                                .font(Theme.mono(8.5, weight: .bold))
+                                                .foregroundStyle(.black)
+                                                .padding(.horizontal, 4.5)
+                                                .padding(.vertical, 1.5)
+                                                .background(Capsule().fill(Theme.accent))
+                                                .offset(x: 9, y: -5)
+                                        }
+                                    }
+                                Text(app.name)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.white.opacity(0.75))
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 72)
+                            .scaleEffect(shown ? 1 : 0.4)
+                            .offset(y: shown ? 0 : 18)
+                            .opacity(shown ? 1 : 0)
+                        }
+                    }
+                }
+
+                if stage >= 3 {
+                    VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(L(
+                                "Found \(config.terminals.count) terminals and \(config.editors.count) editors.",
+                                "检测到 \(config.terminals.count) 个终端、\(config.editors.count) 个编辑器。"))
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Text(detail)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.dim)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if isIntro {
+                            HStack(spacing: 10) {
+                                Button(extensionEnabled
+                                       ? L("Get Started", "开始使用")
+                                       : L("Add to Finder", "添加到 Finder"),
+                                       action: primaryAction)
+                                    .buttonStyle(PrimaryButtonStyle(large: true))
+                                    .keyboardShortcut(.defaultAction)
+                                if !extensionEnabled {
+                                    Button(L("Later", "稍后"), action: dismiss)
+                                        .buttonStyle(GhostButtonStyle())
+                                }
+                            }
+                        }
+                    }
+                    .transition(.opacity.combined(with: .offset(y: 10)))
+                }
+            }
+            .frame(width: 560, alignment: .leading)
+            // Anchored to the top so the prompt stays put while later stages appear.
+            .padding(.top, 104)
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+        // A rescan needs no decision: a click anywhere closes it early.
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if !isIntro {
+                dismiss()
+            }
+        }
+        .task { await play() }
+    }
+
+    private var detail: String {
+        guard isIntro else {
+            let names = apps.filter { newBundleIDs.contains($0.bundleID) }.map(\.name)
+            return names.isEmpty
+                ? L("No new apps since the last scan.", "与上次扫描相比，没有新的应用。")
+                : L("New: \(names.joined(separator: ", ")).", "新发现：\(names.joined(separator: "、"))。")
+        }
+        return extensionEnabled
+            ? L("NewTerm is connected to Finder. Pick your defaults next.",
+                "NewTerm 已接入 Finder。接下来选择你的默认应用。")
+            : L("Add NewTerm to Finder to open any folder in them from the context menu and toolbar.",
+                "把 NewTerm 添加到 Finder，即可从右键菜单和工具栏在它们当中打开任意文件夹。")
+    }
+
+    private func play() async {
+        let command = isIntro ? "newterm" : "newterm --rescan"
+        guard !reduceMotion else {
+            typed = command
+            revealed = apps.count
+            stage = 3
+            if !isIntro {
+                try? await pause(1.6)
+                if !Task.isCancelled { dismiss() }
+            }
+            return
+        }
+        // The rescan variant runs at a quicker pace: it is a repeated action.
+        let pace = isIntro ? 1.0 : 0.6
+        do {
+            try await pause(0.45 * pace)
+            for character in command {
+                typed.append(character)
+                try await pause(0.075 * pace)
+            }
+            try await pause(0.3 * pace)
+            withAnimation(.easeOut(duration: 0.25)) { stage = 1 }
+            try await pause(0.9 * pace)
+            withAnimation(.easeOut(duration: 0.25)) { stage = 2 }
+            for index in apps.indices {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.62)) { revealed = index + 1 }
+                try await pause(0.09 * pace)
+            }
+            try await pause(0.35)
+            withAnimation(.easeOut(duration: 0.35)) { stage = 3 }
+            if !isIntro {
+                try await pause(2.0)
+                dismiss()
+            }
+        } catch {
+            // Dismissed mid-sequence.
+        }
+    }
+
+    private func pause(_ seconds: Double) async throws {
+        try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
 }
 
@@ -576,6 +825,8 @@ private struct MockMenu: View {
 private struct AppListPane: View {
     @ObservedObject var store: SettingsStore
     let kind: AppKind
+    /// Re-detects apps and plays the scan sequence.
+    let rescan: () -> Void
     @State private var errorMessage: String?
 
     var body: some View {
@@ -616,7 +867,7 @@ private struct AppListPane: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
-                Button(L("Rescan", "重新扫描")) { store.rescan() }
+                Button(L("Rescan", "重新扫描"), action: rescan)
                     .buttonStyle(GhostButtonStyle())
                 Button(L("Add App…", "添加应用…")) { pickCustomApp() }
                     .buttonStyle(GhostButtonStyle())
@@ -902,14 +1153,15 @@ private struct GhostButtonStyle: ButtonStyle {
 }
 
 private struct PrimaryButtonStyle: ButtonStyle {
+    var large = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: large ? 14 : 12, weight: .semibold))
             .foregroundStyle(.black.opacity(isEnabled ? 0.92 : 0.5))
-            .padding(.horizontal, 13)
-            .padding(.vertical, 5.5)
+            .padding(.horizontal, large ? 20 : 13)
+            .padding(.vertical, large ? 9 : 5.5)
             .background(Capsule().fill(Theme.accent.opacity(
                 !isEnabled ? 0.35 : configuration.isPressed ? 0.75 : 1)))
             .contentShape(Capsule())
