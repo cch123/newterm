@@ -15,6 +15,10 @@
   <a href="https://github.com/cch123/newterm/releases/latest">Download</a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshot-en.png" width="760" alt="NewTerm settings window with a live preview of the Finder context menu">
+</p>
+
 ## Features
 
 - **Finder context menu and toolbar button** — on a folder, on a file (opens its parent folder), or on the window background.

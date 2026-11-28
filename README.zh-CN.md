@@ -15,6 +15,10 @@
   <a href="https://github.com/cch123/newterm/releases/latest">下载</a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshot-zh.png" width="760" alt="NewTerm 设置窗口，左侧为 Finder 右键菜单的实时预览">
+</p>
+
 ## 功能
 
 - **Finder 右键菜单与工具栏按钮**：可作用于文件夹、文件（打开其父文件夹）或窗口空白处。
